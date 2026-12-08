@@ -740,6 +740,9 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                     ...existing,
                     bimesters: mergedBimesters,
                     recuperacaoFinal: g.recuperacaoFinal ?? existing.recuperacaoFinal,
+                    recuperacaoFinalApproved: g.recuperacaoFinal !== undefined && g.recuperacaoFinal !== null
+                        ? (g.recuperacaoFinalApproved ?? existing.recuperacaoFinalApproved)
+                        : existing.recuperacaoFinalApproved,
                     lastUpdated: g.lastUpdated > existing.lastUpdated ? g.lastUpdated : existing.lastUpdated
                 });
             }
@@ -762,7 +765,35 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                     bimester3: calculateBimesterMedia(grade.bimesters.bimester3),
                     bimester4: calculateBimesterMedia(grade.bimesters.bimester4),
                 };
-                const finalData = calculateFinalData(calculatedBimesters, grade.recuperacaoFinal, isYearFinished);
+
+                // No boletim do aluno, a situação final só deve considerar notas aprovadas pela coordenação.
+                // Notas pendentes de aprovação não devem antecipar status (ex: Aprovado) antes da validação.
+                const sanitizeApprovedBimester = (b: BimesterData): BimesterData => {
+                    const isNotaPending = b.isNotaApproved === false || (b.isNotaApproved === undefined && b.isApproved === false && b.nota !== null);
+                    const isRecPending = b.isRecuperacaoApproved === false || (b.isRecuperacaoApproved === undefined && b.isApproved === false && b.recuperacao !== null);
+                    return calculateBimesterMedia({
+                        ...b,
+                        nota: isNotaPending ? null : b.nota,
+                        recuperacao: isRecPending ? null : b.recuperacao,
+                    });
+                };
+
+                const approvedBimesters = {
+                    bimester1: sanitizeApprovedBimester(grade.bimesters.bimester1),
+                    bimester2: sanitizeApprovedBimester(grade.bimesters.bimester2),
+                    bimester3: sanitizeApprovedBimester(grade.bimesters.bimester3),
+                    bimester4: sanitizeApprovedBimester(grade.bimesters.bimester4),
+                };
+
+                const hasPendingBimester = Object.values(grade.bimesters).some((b: BimesterData) =>
+                    b.isNotaApproved === false ||
+                    b.isRecuperacaoApproved === false ||
+                    (b.isNotaApproved === undefined && b.isRecuperacaoApproved === undefined && b.isApproved === false && (b.nota !== null || b.recuperacao !== null))
+                );
+
+                const approvedRecFinal = grade.recuperacaoFinalApproved === false ? null : grade.recuperacaoFinal;
+                const finalData = calculateFinalData(approvedBimesters, approvedRecFinal, isYearFinished && !hasPendingBimester);
+
                 return { ...grade, bimesters: calculatedBimesters, ...finalData };
             });
 
