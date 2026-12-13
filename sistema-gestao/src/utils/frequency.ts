@@ -13,7 +13,38 @@ import { getCurrentSchoolYear, getDynamicBimester, calculateSchoolDays, calculat
 /**
  * Calculates the number of taught classes for a given period and subject.
  */
+const taughtCache = new WeakMap<object, WeakMap<object, Map<string, { taught: number, isEstimated: boolean }>>>();
+
 export const calculateTaughtClasses = (
+    subject: string,
+    gradeLevel: string,
+    startDate: string,
+    endDate: string,
+    unit: string,
+    academicSubjects?: AcademicSubject[],
+    classSchedules?: any[],
+    calendarEvents?: any[],
+    schoolClass?: string,
+    shift?: string,
+    matrices?: CurriculumMatrix[]
+): { taught: number, isEstimated: boolean } => {
+    // Result does not depend on the student, so cache per (schedules, events) identity
+    if (!classSchedules || !calendarEvents) {
+        return calculateTaughtClassesRaw(subject, gradeLevel, startDate, endDate, unit, academicSubjects, classSchedules, calendarEvents, schoolClass, shift, matrices);
+    }
+    let byEvents = taughtCache.get(classSchedules);
+    if (!byEvents) { byEvents = new WeakMap(); taughtCache.set(classSchedules, byEvents); }
+    let cache = byEvents.get(calendarEvents);
+    if (!cache) { cache = new Map(); byEvents.set(calendarEvents, cache); }
+    const key = [subject, gradeLevel, startDate, endDate, unit, schoolClass, shift, matrices ? matrices.length : 0, academicSubjects ? academicSubjects.length : 0].join('|');
+    const hit = cache.get(key);
+    if (hit) return hit;
+    const res = calculateTaughtClassesRaw(subject, gradeLevel, startDate, endDate, unit, academicSubjects, classSchedules, calendarEvents, schoolClass, shift, matrices);
+    cache.set(key, res);
+    return res;
+};
+
+const calculateTaughtClassesRaw = (
     subject: string,
     gradeLevel: string,
     startDate: string,

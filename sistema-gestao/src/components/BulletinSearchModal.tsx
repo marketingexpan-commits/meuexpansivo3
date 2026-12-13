@@ -93,40 +93,47 @@ export function BulletinSearchModal({ onClose }: BulletinSearchModalProps) {
             }
 
             if (results.length > 0) {
-                // Fetch data for all found students in parallel (with limit if needed, but for a class ~40 is fine)
-                const dataPromises = results.map(async (student) => {
-                    const [grades, attendance] = await Promise.all([
-                        pedagogicalService.getGrades(student.id),
-                        pedagogicalService.getAttendance(student.id, student.unit)
-                    ]);
-                    return { student, grades, attendance };
-                });
-
-                const finalData = await Promise.all(dataPromises);
-
-                // Fetch Academic Settings for the unit
                 const unitToFetch = results[0].unit;
-                const settings = await getAcademicSettings(2026, unitToFetch);
+                const distinctUnits = Array.from(new Set(results.map(r => r.unit)));
+
+                // Everything is fetched in parallel; attendance is fetched once per unit (not once per student)
+                const [gradesList, attendanceByUnit, settings, extra] = await Promise.all([
+                    Promise.all(results.map(s => pedagogicalService.getGrades(s.id))),
+                    Promise.all(distinctUnits.map(u => pedagogicalService.getUnitAttendance(u))),
+                    getAcademicSettings(2026, unitToFetch),
+                    (async () => {
+                        try {
+                            const calendarQuery = query(
+                                collection(db, 'calendar_events'),
+                                where('units', 'array-contains-any', [unitToFetch, 'all'])
+                            );
+                            const [snap, schedulesSnap] = await Promise.all([
+                                getDocs(calendarQuery),
+                                getDocs(query(collection(db, 'class_schedules'), where('schoolId', '==', unitToFetch)))
+                            ]);
+                            return {
+                                events: snap.docs.map((d: any) => ({ id: d.id, ...d.data() } as CalendarEvent)),
+                                schedules: schedulesSnap.docs.map((d: any) => ({ id: d.id, ...d.data() }))
+                            };
+                        } catch (e) {
+                            console.error("Error fetching calendar events or schedules", e);
+                            return { events: [] as CalendarEvent[], schedules: [] as any[] };
+                        }
+                    })()
+                ]);
+
+                const attendanceMap = new Map<string, any[]>();
+                distinctUnits.forEach((u, i) => attendanceMap.set(u, attendanceByUnit[i]));
+
+                const finalData = results.map((student, i) => ({
+                    student,
+                    grades: gradesList[i],
+                    attendance: (attendanceMap.get(student.unit) || []).filter((r: any) => r.studentStatus && r.studentStatus[student.id])
+                }));
+
                 setAcademicSettings(settings);
-
-                try {
-                    const calendarQuery = query(
-                        collection(db, 'calendar_events'),
-                        where('units', 'array-contains-any', [unitToFetch, 'all'])
-                    );
-                    const snap = await getDocs(calendarQuery);
-                    const events = snap.docs.map((d: any) => ({ id: d.id, ...d.data() } as CalendarEvent));
-                    setCalendarEvents(events);
-
-                    // Fetch Class Schedules for accurate calculation
-                    const schedulesSnap = await getDocs(collection(db, 'class_schedules'));
-                    const schedules = schedulesSnap.docs.map((d: any) => ({ id: d.id, ...d.data() }));
-                    setClassSchedules(schedules);
-
-                } catch (e) {
-                    console.error("Error fetching calendar events or schedules", e);
-                }
-
+                setCalendarEvents(extra.events);
+                setClassSchedules(extra.schedules);
                 setFoundStudents(results);
                 setPreparedData(finalData);
                 setStep('CONFIRM');
@@ -153,7 +160,9 @@ export function BulletinSearchModal({ onClose }: BulletinSearchModalProps) {
         }
 
         try {
-            if (preparedData.length === 1) {
+            if (searchType === 'CLASS') {
+                generateBatchSchoolBulletin(preparedData, unitDetail, academicSubjects, academicSettings, calendarEvents, classSchedules, matrices, true);
+            } else if (preparedData.length === 1) {
                 generateSchoolBulletin(preparedData[0].student, preparedData[0].grades, preparedData[0].attendance, unitDetail, academicSubjects, academicSettings, calendarEvents, classSchedules, matrices);
             } else {
                 generateBatchSchoolBulletin(preparedData, unitDetail, academicSubjects, academicSettings, calendarEvents, classSchedules, matrices);
@@ -322,7 +331,7 @@ export function BulletinSearchModal({ onClose }: BulletinSearchModalProps) {
                                         {foundStudents.length} {foundStudents.length === 1 ? 'aluno encontrado' : 'alunos encontrados'}
                                     </p>
                                     <p className="text-slate-500">
-                                        Turma: {gradeLevel} - {schoolClass} ({shift})
+                                        Turma: {gradeLevel} - {schoolClass} ({SCHOOL_SHIFTS.find(s => s.value === shift)?.label || shift})
                                     </p>
                                 </div>
                             )}

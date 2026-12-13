@@ -20,6 +20,19 @@ export const pedagogicalService = {
     },
 
     // Buscar registros de frequência de um aluno
+    // Busca os registros de frequência do ano de uma unidade (uma única consulta para vários alunos)
+    async getUnitAttendance(unit: string) {
+        const currentYear = new Date().getFullYear().toString();
+        const q = query(
+            collection(db, ATTENDANCE_COLLECTION),
+            where('unit', '==', unit),
+            where('date', '>=', `${currentYear}-01-01`),
+            where('date', '<=', `${currentYear}-12-31`)
+        );
+        const snap = await getDocs(q);
+        return snap.docs.map(d => ({ id: d.id, ...d.data() })) as AttendanceRecord[];
+    },
+
     async getAttendance(studentId: string, unit?: string) {
         try {
             const currentYear = new Date().getFullYear().toString();
