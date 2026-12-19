@@ -3,7 +3,7 @@ import { Input } from './Input';
 import { Select } from './Select';
 import { Checkbox } from './Checkbox';
 import { Button } from './Button';
-import { User, MapPin, Users, GraduationCap, X, Loader2, Camera, Upload, MessagesSquare, Heart, FileText, Printer, Barcode, Trash2, Eye, EyeOff, ShieldAlert, ShieldCheck, Plus } from 'lucide-react';
+import { User, MapPin, Users, GraduationCap, X, Loader2, Camera, Upload, MessagesSquare, Heart, FileText, Printer, Barcode, Trash2, Eye, EyeOff, ShieldAlert, ShieldCheck, Plus, Download } from 'lucide-react';
 import { StudentEnrollmentPrint } from './StudentEnrollmentPrint';
 import { PhotoCaptureModal } from './PhotoCaptureModal';
 import { clsx } from 'clsx';
@@ -496,6 +496,34 @@ export function StudentForm({ onClose, onSaveSuccess, student }: StudentFormProp
             setIsCropperOpen(true);
         };
         reader.readAsDataURL(file);
+    };
+
+    const handleDownloadPhoto = async () => {
+        const url: string = formData.photoUrl;
+        if (!url) return;
+        const safeName = (formData.name || 'aluno').trim().replace(/[\\/:*?"<>|]+/g, '').replace(/\s+/g, '_');
+        const triggerDownload = (href: string, ext: string) => {
+            const a = document.createElement('a');
+            a.href = href;
+            a.download = `foto_${safeName}.${ext}`;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+        };
+        try {
+            if (url.startsWith('data:')) {
+                triggerDownload(url, url.includes('image/png') ? 'png' : 'jpg');
+                return;
+            }
+            const resp = await fetch(url);
+            const blob = await resp.blob();
+            const objectUrl = URL.createObjectURL(blob);
+            triggerDownload(objectUrl, blob.type.includes('png') ? 'png' : 'jpg');
+            setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+        } catch (e) {
+            console.error('Erro ao baixar foto:', e);
+            window.open(url, '_blank');
+        }
     };
 
     const handleCropComplete = (croppedBase64: string) => {
@@ -1146,6 +1174,18 @@ export function StudentForm({ onClose, onSaveSuccess, student }: StudentFormProp
                                         <Camera className="w-3 h-3" />
                                         Tirar Foto
                                     </Button>
+                                    {formData.photoUrl && (
+                                        <Button
+                                            type="button"
+                                            variant="outline"
+                                            size="sm"
+                                            className="w-full gap-2 text-[10px] h-8"
+                                            onClick={handleDownloadPhoto}
+                                        >
+                                            <Download className="w-3 h-3" />
+                                            Baixar Foto
+                                        </Button>
+                                    )}
 
                                 </div>
                                 <div className="mt-2 text-center md:text-left">
