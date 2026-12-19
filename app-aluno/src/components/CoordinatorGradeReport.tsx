@@ -1,7 +1,7 @@
 import React, { useMemo, useRef, useEffect, useState } from 'react';
 import { Student, GradeEntry, AcademicSubject, CurriculumMatrix, SUBJECT_SHORT_LABELS, UNIT_LABELS, SchoolUnit, SchoolShift, SHIFT_LABELS, EarlyChildhoodReport } from '../types';
 import { SchoolLogo } from './SchoolLogo';
-import { getCurriculumSubjects, SCHOOL_LOGO_URL } from '../constants';
+import { getCurriculumSubjects, SCHOOL_LOGO_URL, calculateBimesterMedia, calculateFinalData } from '../constants';
 import { getSubjectShortLabel } from '../utils/subjectUtils';
 import { Printer, FileSpreadsheet } from 'lucide-react';
 
@@ -86,9 +86,32 @@ export const CoordinatorGradeReport: React.FC<CoordinatorGradeReportProps> = ({
     }, [selectedGrade, selectedBimester, academicSubjects, matrices, unit, selectedShift, students, grades, bimesterKey]);
 
     const unitLabel = UNIT_LABELS[unit as SchoolUnit] || unit;
+
+    // 4º bimestre: colunas extras para o coordenador ver quem está em recuperação final e a nota da prova final
+    const showRecovery = selectedBimester === 4 && !isEarlyChildhood;
+    const rowsPerPage = showRecovery ? 40 : ROWS_PER_PAGE;
+    const getRecovery = (studentId: string) => {
+        const sg = grades.filter(g => g.studentId === studentId);
+        const list: { label: string; pf: string; failed: boolean }[] = [];
+        subjectsToShow.forEach(id => {
+            const g = sg.find(x => x.subject === id);
+            if (!g) return;
+            const pfRaw = g.recuperacaoFinal;
+            const hasPF = pfRaw !== undefined && pfRaw !== null;
+            // Recalcula as médias (mesma regra do boletim do aluno) em vez de confiar no valor salvo
+            const empty = { nota: null, recuperacao: null, media: -1, faltas: 0 } as any;
+            const b = (n: number) => calculateBimesterMedia(((g.bimesters as any)?.[`bimester${n}`]) || empty);
+            const fd = calculateFinalData({ bimester1: b(1), bimester2: b(2), bimester3: b(3), bimester4: b(4) } as any, hasPF ? Number(pfRaw) : null, false);
+            if (hasPF || fd.situacaoFinal === 'Recuperação') {
+                const failed = fd.situacaoFinal === 'Reprovado';
+                list.push({ label: getSubjectShortLabel(id, academicSubjects), pf: hasPF ? Number(pfRaw).toFixed(1) : '-', failed });
+            }
+        });
+        return list;
+    };
     const shiftLabel = SHIFT_LABELS[selectedShift as SchoolShift] || selectedShift;
     const pages: Student[][] = [];
-    for (let i = 0; i < sortedStudents.length; i += ROWS_PER_PAGE) pages.push(sortedStudents.slice(i, i + ROWS_PER_PAGE));
+    for (let i = 0; i < sortedStudents.length; i += rowsPerPage) pages.push(sortedStudents.slice(i, i + rowsPerPage));
 
     const handlePrint = () => {
         const pagesHtml = pages.map((pg, pi) => {
@@ -107,9 +130,14 @@ export const CoordinatorGradeReport: React.FC<CoordinatorGradeReportProps> = ({
                         const hasLaunched = bData?.nota !== undefined && bData?.nota !== null;
                         const val = hasLaunched ? (notaValue !== undefined ? notaValue.toFixed(1) : '0.0') : '-';
                         const red = hasLaunched && notaValue !== undefined && notaValue < 7;
-                        return `<td class="td-subj ${red ? 'red' : ''}" style="${si === subjectsToShow.length - 1 ? 'border-right:none' : ''}">${val}</td>`;
+                        return `<td class="td-subj ${red ? 'red' : ''}" style="${si === subjectsToShow.length - 1 && !showRecovery ? 'border-right:none' : ''}">${val}</td>`;
                     }).join('');
-                    return `<tr class="${idx % 2 === 0 ? 'row-even' : 'row-odd'}"><td class="col-code">${s.code}</td><td class="col-name">${s.name.toUpperCase()}</td>${cells}</tr>`;
+                    let recCells = '';
+                    if (showRecovery) {
+                        const rec = getRecovery(s.id);
+                        recCells = `<td class="td-subj" style="font-size:9px;${rec.length ? 'color:#dc2626;' : ''}">${rec.length ? 'SIM' : '-'}</td><td class="td-subj" style="font-size:9px;line-height:1.3">${rec.length ? rec.map(r => `<span style="display:inline-block;white-space:nowrap;margin:0 3px">${r.label}&nbsp;<b>${r.pf}</b></span>`).join('') : '-'}</td><td class="td-subj" style="border-right:none;font-size:9px;${rec.some(r => r.failed) ? 'color:#dc2626;' : ''}">${rec.some(r => r.failed) ? rec.filter(r => r.failed).map(r => `<span style="display:inline-block;white-space:nowrap;margin:0 2px">${r.label}</span>`).join('') : '-'}</td>`;
+                    }
+                    return `<tr class="${idx % 2 === 0 ? 'row-even' : 'row-odd'}"><td class="col-code">${s.code}</td><td class="col-name">${s.name.toUpperCase()}</td>${cells}${recCells}</tr>`;
                 }
             }).join('');
             const footer = `<div class="page-footer"><span>MeuExpansivo</span><span style="text-transform:uppercase">Página ${pi + 1} de ${pages.length}</span></div>`;
@@ -127,7 +155,7 @@ export const CoordinatorGradeReport: React.FC<CoordinatorGradeReportProps> = ({
                 <table><thead><tr><th class="th-code">Cód.</th><th class="th-name">Aluno(a)</th>${
                     isEarlyChildhood 
                     ? `<th class="subj-th" style="width:70px; border-right:none;"><div class="subj-label" style="transform:none;"><span>Status</span></div></th>`
-                    : subjectsToShow.map((id, idx) => `<th class="subj-th" style="${idx === subjectsToShow.length - 1 ? 'border-right:none' : ''}"><div class="subj-label"><span>${getSubjectShortLabel(id, academicSubjects)}</span></div></th>`).join('')
+                    : subjectsToShow.map((id, idx) => `<th class="subj-th" style="${showRecovery ? 'width:27px;' : ''}${idx === subjectsToShow.length - 1 && !showRecovery ? 'border-right:none' : ''}"><div class="subj-label"><span>${getSubjectShortLabel(id, academicSubjects)}</span></div></th>`).join('') + (showRecovery ? `<th class="subj-th" style="width:26px"><div class="subj-label"><span style="color:#dc2626">Rec.</span></div></th><th class="subj-th" style="width:92px"><div class="subj-label" style="transform:none"><span style="transform:none;white-space:normal;text-align:center;line-height:1.1">Prova Final</span></div></th><th class="subj-th" style="width:52px;border-right:none"><div class="subj-label"><span style="color:#dc2626">Reprov.</span></div></th>` : '')
                 }</tr></thead><tbody>${rows}</tbody></table>
                 ${footer}
             </div>`;
@@ -341,7 +369,7 @@ export const CoordinatorGradeReport: React.FC<CoordinatorGradeReportProps> = ({
                                             </th>
                                         ) : (
                                             subjectsToShow.map((id, idx) => (
-                                                <th key={id} style={{ width: 30, padding: 0, background: '#f8fafc', borderRight: idx === subjectsToShow.length - 1 ? 'none' : '1px solid #000' }}>
+                                                <th key={id} style={{ width: showRecovery ? 27 : 30, padding: 0, background: '#f8fafc', borderRight: idx === subjectsToShow.length - 1 && !showRecovery ? 'none' : '1px solid #000' }}>
                                                     <div style={{ height: 48, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                                                         <span style={{ display: 'inline-block', transform: 'rotate(-90deg)', whiteSpace: 'nowrap', fontSize: 8.5, fontWeight: 900, textTransform: 'uppercase', color: '#1e293b', letterSpacing: -0.3 }}>
                                                             {getSubjectShortLabel(id, academicSubjects)}
@@ -349,6 +377,25 @@ export const CoordinatorGradeReport: React.FC<CoordinatorGradeReportProps> = ({
                                                     </div>
                                                 </th>
                                             ))
+                                        )}
+                                        {showRecovery && (
+                                            <>
+                                                <th style={{ width: 26, padding: 0, background: '#f8fafc', borderRight: '1px solid #000' }}>
+                                                    <div style={{ height: 48, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                                                        <span style={{ display: 'inline-block', transform: 'rotate(-90deg)', whiteSpace: 'nowrap', fontSize: 8.5, fontWeight: 900, textTransform: 'uppercase', color: '#dc2626', letterSpacing: -0.3 }}>Rec.</span>
+                                                    </div>
+                                                </th>
+                                                <th style={{ width: 92, padding: 0, background: '#f8fafc', borderRight: '1px solid #000' }}>
+                                                    <div style={{ height: 48, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                                                        <span style={{ fontSize: 8.5, fontWeight: 900, textTransform: 'uppercase', color: '#1e293b', textAlign: 'center', lineHeight: 1.1 }}>Prova<br />Final</span>
+                                                    </div>
+                                                </th>
+                                                <th style={{ width: 52, padding: 0, background: '#f8fafc', borderRight: 'none' }}>
+                                                    <div style={{ height: 48, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                                                        <span style={{ display: 'inline-block', transform: 'rotate(-90deg)', whiteSpace: 'nowrap', fontSize: 8.5, fontWeight: 900, textTransform: 'uppercase', color: '#dc2626', letterSpacing: -0.3 }}>Reprov.</span>
+                                                    </div>
+                                                </th>
+                                            </>
                                         )}
                                     </tr>
                                 </thead>
@@ -375,12 +422,24 @@ export const CoordinatorGradeReport: React.FC<CoordinatorGradeReportProps> = ({
                                                         const val = hasLaunched ? (notaValue !== undefined ? notaValue.toFixed(1) : '0.0') : '-';
                                                         const red = hasLaunched && notaValue !== undefined && notaValue < 7;
                                                         return (
-                                                            <td key={id} style={{ padding: '3px 2px', textAlign: 'center', fontSize: 8.5, fontWeight: 700, color: red ? '#dc2626' : '#334155', borderRight: si === subjectsToShow.length - 1 ? 'none' : '1px solid #000' }}>
+                                                            <td key={id} style={{ padding: '3px 2px', textAlign: 'center', fontSize: 8.5, fontWeight: 700, color: red ? '#dc2626' : '#334155', borderRight: si === subjectsToShow.length - 1 && !showRecovery ? 'none' : '1px solid #000' }}>
                                                                 {val}
                                                             </td>
                                                         );
                                                     })
                                                 )}
+                                                {showRecovery && (() => {
+                                                    const rec = getRecovery(s.id);
+                                                    return (
+                                                        <>
+                                                            <td style={{ padding: '3px 2px', textAlign: 'center', fontSize: 9, fontWeight: 700, color: rec.length ? '#dc2626' : '#334155', borderRight: '1px solid #000' }}>{rec.length ? 'SIM' : '-'}</td>
+                                                            <td style={{ padding: '3px 2px', textAlign: 'center', fontSize: 9, lineHeight: 1.3, fontWeight: 700, color: '#334155', borderRight: '1px solid #000' }}>
+                                                                {rec.length ? rec.map((r, i) => <span key={i} style={{ display: 'inline-block', whiteSpace: 'nowrap', margin: '0 3px' }}>{r.label}&nbsp;<b>{r.pf}</b></span>) : '-'}
+                                                            </td>
+                                                            <td style={{ padding: '3px 2px', textAlign: 'center', fontSize: 9, fontWeight: 700, color: rec.some(r => r.failed) ? '#dc2626' : '#334155', borderRight: 'none' }}>{rec.some(r => r.failed) ? rec.filter(r => r.failed).map((r, i) => <span key={i} style={{ display: 'inline-block', whiteSpace: 'nowrap', margin: '0 2px' }}>{r.label}</span>) : '-'}</td>
+                                                        </>
+                                                    );
+                                                })()}
                                             </tr>
                                         );
                                     })}
