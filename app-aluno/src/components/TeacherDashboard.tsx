@@ -1019,8 +1019,19 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
 
     const handleGradeSubmit = async (e: React.FormEvent) => {
         e.preventDefault(); if (!selectedStudent || !selectedSubject) return alert("Selecione um aluno e uma disciplina.");
-        setIsSaving(true);
         const existingGrade = grades.find(g => g.studentId === selectedStudent.id && g.subject === selectedSubject);
+
+        // Avisa o professor caso a coordenação tenha lançado/alterado esta etapa
+        const coordEdit = existingGrade?.coordinatorEdits?.[selectedStage];
+        if (coordEdit) {
+            const coordDate = coordEdit.at ? new Date(coordEdit.at).toLocaleDateString('pt-BR') : '';
+            const ok = window.confirm(
+                `Atenção: O(a) coordenador(a) ${coordEdit.coordinatorName} lançou/alterou esta nota${coordDate ? ` em ${coordDate}` : ''}.\n\nDeseja alterar mesmo assim?`
+            );
+            if (!ok) return;
+        }
+
+        setIsSaving(true);
         const baseBimesters = existingGrade?.bimesters || { bimester1: { nota: null, recuperacao: null, media: 0, faltas: 0 }, bimester2: { nota: null, recuperacao: null, media: 0, faltas: 0 }, bimester3: { nota: null, recuperacao: null, media: 0, faltas: 0 }, bimester4: { nota: null, recuperacao: null, media: 0, faltas: 0 } };
         let newBimesters = { ...baseBimesters }; let newRecFinal = existingGrade?.recuperacaoFinal ?? null;
         if (selectedStage === 'recuperacaoFinal') { newRecFinal = notaRecFinal !== '' ? Number(notaRecFinal) : null; }
@@ -1062,6 +1073,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
             return acc;
         }, {} as typeof newBimesters);
 
+        const now = new Date().toISOString();
         const finalData = calculateFinalData(sanitizedBimesters, newRecFinal, isYearFinished);
         const gradeToSave: GradeEntry = {
             id: existingGrade ? existingGrade.id : `grade-${Date.now()}-${Math.random().toString(36).substr(2, 5)}`,
@@ -1071,10 +1083,60 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
             recuperacaoFinal: newRecFinal,
             // Ensure recuperacaoFinalApproved is never undefined. Default to true if existing is missing/undefined (legacy).
             recuperacaoFinalApproved: selectedStage === 'recuperacaoFinal' ? false : (existingGrade?.recuperacaoFinalApproved ?? true),
+            ...(existingGrade?.coordinatorEdits ? { coordinatorEdits: existingGrade.coordinatorEdits } : {}),
+            teacherEdits: {
+                ...(existingGrade?.teacherEdits || {}),
+                [selectedStage]: { teacherId: teacher.id, teacherName: teacher.name, at: now }
+            },
             ...finalData,
-            lastUpdated: new Date().toISOString()
+            lastUpdated: now
         };
-        await onSaveGrade(gradeToSave, false); setIsSaving(false); alert(`Dados de ${getStageDisplay(selectedStage)} salvos com sucesso!`);
+        await onSaveGrade(gradeToSave, false);
+
+        // Registra no histórico apenas quando o professor altera uma nota já existente
+        let histField: 'nota' | 'recuperacao' | 'recuperacaoFinal' = 'nota';
+        let histBimester: number | null = null;
+        let histOld: number | null = null;
+        let histNew: number | null = null;
+        if (selectedStage === 'recuperacaoFinal') {
+            histField = 'recuperacaoFinal';
+            histOld = existingGrade?.recuperacaoFinal ?? null;
+            histNew = newRecFinal;
+        } else {
+            const bKey = selectedStage.replace('_rec', '') as keyof GradeEntry['bimesters'];
+            const isRec = selectedStage.includes('_rec');
+            histField = isRec ? 'recuperacao' : 'nota';
+            histBimester = Number(bKey.replace('bimester', ''));
+            histOld = isRec ? (baseBimesters[bKey]?.recuperacao ?? null) : (baseBimesters[bKey]?.nota ?? null);
+            histNew = isRec ? (sanitizedBimesters[bKey]?.recuperacao ?? null) : (sanitizedBimesters[bKey]?.nota ?? null);
+        }
+        if (histOld !== null && histOld !== histNew) {
+            try {
+                await db.collection('grade_history').doc().set({
+                    gradeId: gradeToSave.id,
+                    studentId: selectedStudent.id,
+                    studentName: selectedStudent.name,
+                    unit: selectedStudent.unit,
+                    gradeLevel: selectedStudent.gradeLevel,
+                    schoolClass: selectedStudent.schoolClass,
+                    subject: selectedSubject,
+                    bimester: histBimester,
+                    field: histField,
+                    oldValue: histOld,
+                    newValue: histNew,
+                    action: 'update',
+                    reason: coordEdit ? `Alterado após coordenação (${coordEdit.coordinatorName})` : null,
+                    actorRole: 'teacher',
+                    actorId: teacher.id,
+                    actorName: teacher.name,
+                    timestamp: now
+                });
+            } catch (err) {
+                console.error('Erro ao gravar histórico de alteração de nota:', err);
+            }
+        }
+
+        setIsSaving(false); alert(`Dados de ${getStageDisplay(selectedStage)} salvos com sucesso!`);
     };
 
     const handleCompetencyChange = (fieldId: string, competencyId: string, status: CompetencyStatus) => {
@@ -1328,6 +1390,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
                     const finalData = calculateFinalData(newBimesters, existingGrade?.recuperacaoFinal ?? null, isYearFinished);
 
                     const gradeToSave: GradeEntry = {
+                        ...(existingGrade || {}),
                         id: existingGrade ? existingGrade.id : `grade-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`,
                         studentId: student.id,
                         subject: attendanceSubject,
@@ -2983,6 +3046,15 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
 
                                                 {selectedSubject && (
                                                     <div className="space-y-6 animate-fade-in-up">
+                                                        {currentGradeData?.coordinatorEdits?.[selectedStage] && (() => {
+                                                            const ce = currentGradeData.coordinatorEdits![selectedStage];
+                                                            const d = ce.at ? new Date(ce.at).toLocaleDateString('pt-BR') : '';
+                                                            return (
+                                                                <div className="p-3 bg-amber-50 border border-amber-300 rounded-lg text-xs text-amber-900 font-medium">
+                                                                    <strong>Atenção:</strong> O(a) coordenador(a) <strong>{ce.coordinatorName}</strong> lançou/alterou esta nota{d ? ` em ${d}` : ''}. Ao salvar, será solicitada confirmação.
+                                                                </div>
+                                                            );
+                                                        })()}
                                                         {selectedStage !== 'recuperacaoFinal' && (
                                                             <div className="bg-blue-50 p-4 rounded-lg border border-blue-100 mb-6">
                                                                 <div className="flex flex-col items-center mb-3 pb-2 border-b border-blue-200 gap-2">

@@ -202,6 +202,7 @@ import { Dialog } from './Dialog';
 import { getAttendanceBreakdown } from '../utils/attendanceUtils'; // Import helper
 import { ScheduleTimeline } from './ScheduleTimeline';
 import { CoordinatorGradeReport } from './CoordinatorGradeReport';
+import { CoordinatorGradeEntry, CoordinatorQuickGradeEditModal } from './CoordinatorGradeEntry';
 import { CoordinatorAbsenceReport } from './CoordinatorAbsenceReport';
 import { CoordinatorDailyAbsenceReport, DailyAbsentStudent } from './CoordinatorDailyAbsenceReport';
 import { getSubjectShortLabel } from '../utils/subjectUtils';
@@ -1925,7 +1926,16 @@ export const CoordinatorDashboard: React.FC<CoordinatorDashboardProps> = ({
     }, []);
 
     // NEW: Navigation State
-    const [activeTab, setActiveTab] = useState<'menu' | 'approvals' | 'occurrences' | 'calendar' | 'messages' | 'attendance' | 'crm' | 'schedule' | 'access_control' | 'lost_found' | 'photographer_demands' | 'agenda_report' | 'announcements' | 'grade_report' | 'absence_report'>('menu');
+    const [activeTab, setActiveTab] = useState<'menu' | 'approvals' | 'occurrences' | 'calendar' | 'messages' | 'attendance' | 'crm' | 'schedule' | 'access_control' | 'lost_found' | 'photographer_demands' | 'agenda_report' | 'announcements' | 'grade_report' | 'absence_report' | 'grade_entry'>('menu');
+    const [quickEditTarget, setQuickEditTarget] = useState<{ student: Student; grade: any } | null>(null);
+    const [showGradeEntryNotice, setShowGradeEntryNotice] = useState<boolean>(() => {
+        if (coordinator.unit === 'all') return false;
+        try {
+            return localStorage.getItem(`hideCoordGradeEntryNotice_${coordinator.id}`) !== 'true';
+        } catch {
+            return true;
+        }
+    });
     const [zoomedPhoto, setZoomedPhoto] = useState<{ url: string, name: string, title: string } | null>(null);
 
     // --- GRADE REPORT STATE ---
@@ -4781,6 +4791,8 @@ export const CoordinatorDashboard: React.FC<CoordinatorDashboardProps> = ({
                                             ? "Gerencie os itens achados e perdidos e registre novas entradas."
                                             : activeTab === 'approvals'
                                                 ? "Utilize os filtros abaixo para localizar e aprovar notas pendentes."
+                                                : activeTab === 'grade_entry'
+                                                    ? "Lance notas que faltam ou corrija notas já lançadas. Toda alteração fica registrada no histórico."
                                                 : activeTab === 'occurrences'
                                                     ? "Gerencie o histórico e registre novas ocorrências disciplinares."
                                                     : activeTab === 'messages'
@@ -4809,6 +4821,18 @@ export const CoordinatorDashboard: React.FC<CoordinatorDashboardProps> = ({
                                         <Search className="w-6 h-6 text-blue-950" />
                                     </div>
                                     <h3 className="font-bold text-gray-800 text-sm text-center">Pendências de Notas</h3>
+                                </button>
+                            )}
+
+                            {coordinator.unit !== 'all' && (
+                                <button
+                                    onClick={() => setActiveTab('grade_entry')}
+                                    className="flex flex-col items-center justify-center p-6 bg-white border border-gray-200 rounded-xl shadow-sm hover:border-blue-950 hover:shadow-md transition-all group aspect-square"
+                                >
+                                    <div className="w-12 h-12 bg-blue-50 rounded-full flex items-center justify-center mb-3 group-hover:bg-blue-100 transition-colors">
+                                        <Edit className="w-6 h-6 text-blue-950" />
+                                    </div>
+                                    <h3 className="font-bold text-gray-800 text-sm text-center">Lançar / Corrigir Notas</h3>
                                 </button>
                             )}
 
@@ -5460,12 +5484,24 @@ export const CoordinatorDashboard: React.FC<CoordinatorDashboardProps> = ({
                                                                                 </td>
 
                                                                                 <td className="px-2 py-2 text-center bg-blue-50/40">
-                                                                                    <GradeRowCheckbox
-                                                                                        gradeId={grade.id}
-                                                                                        studentId={student.id}
-                                                                                        storeRef={gradeSelectionRef}
-                                                                                        onToggle={handleToggleGradeSelection}
-                                                                                    />
+                                                                                    <div className="flex flex-col items-center gap-1">
+                                                                                        <GradeRowCheckbox
+                                                                                            gradeId={grade.id}
+                                                                                            studentId={student.id}
+                                                                                            storeRef={gradeSelectionRef}
+                                                                                            onToggle={handleToggleGradeSelection}
+                                                                                        />
+                                                                                        {coordinator.unit !== 'all' && (
+                                                                                            <button
+                                                                                                type="button"
+                                                                                                onClick={() => setQuickEditTarget({ student, grade })}
+                                                                                                className="px-1.5 py-0.5 text-[9px] font-bold uppercase text-blue-900 bg-white border border-blue-200 rounded hover:bg-blue-100 transition-colors"
+                                                                                                title="Corrigir e aprovar esta nota"
+                                                                                            >
+                                                                                                Corrigir
+                                                                                            </button>
+                                                                                        )}
+                                                                                    </div>
                                                                                 </td>
                                                                             </tr>
                                                                         );
@@ -7473,6 +7509,20 @@ export const CoordinatorDashboard: React.FC<CoordinatorDashboardProps> = ({
                         </div>
                     )}
 
+                    {/* GRADE ENTRY VIEW (coordinator can post/correct grades) */}
+                    {activeTab === 'grade_entry' && coordinator.unit !== 'all' && (
+                        <CoordinatorGradeEntry
+                            coordinator={coordinator}
+                            unit={String(coordinator.unit)}
+                            academicSettings={academicSettings}
+                            academicGrades={academicGrades}
+                            academicSubjects={academicSubjects}
+                            matrices={matrices}
+                            classSchedules={classSchedules}
+                            onCreateNotification={onCreateNotification}
+                        />
+                    )}
+
                     {/* GRADE REPORT VIEW */}
                     {activeTab === 'grade_report' && (
                         <div className="animate-fade-in-up">
@@ -7893,6 +7943,87 @@ export const CoordinatorDashboard: React.FC<CoordinatorDashboardProps> = ({
                             style={{ aspectRatio: '3/4', objectFit: 'cover' }}
                         />
                         <p className="text-white text-center text-sm font-bold mt-3 drop-shadow">{attPhotoModal.name}</p>
+                    </div>
+                </div>
+            )}
+
+            {/* Modal de Correção Rápida de Nota (Pendências de Notas) */}
+            {quickEditTarget && (
+                <CoordinatorQuickGradeEditModal
+                    student={quickEditTarget.student}
+                    grade={quickEditTarget.grade}
+                    coordinator={coordinator}
+                    academicSubjects={academicSubjects}
+                    academicSettings={academicSettings}
+                    onClose={() => setQuickEditTarget(null)}
+                    onCreateNotification={onCreateNotification}
+                    onSaved={(updatedGrade) => {
+                        const sid = quickEditTarget.student.id;
+                        setPendingGradesMap(prev => {
+                            const nextList = (prev[sid] || []).filter(g => g.id !== updatedGrade.id);
+                            if (nextList.length === 0) {
+                                setPendingGradesStudents(prevS => prevS.filter(s => s.id !== sid));
+                            }
+                            return { ...prev, [sid]: nextList };
+                        });
+                        setAllStudentGradesMap(prev => {
+                            const cur = prev[sid] || [];
+                            const exists = cur.some(g => g.id === updatedGrade.id);
+                            const next = exists
+                                ? cur.map(g => g.id === updatedGrade.id ? (updatedGrade as any) : g)
+                                : [...cur, updatedGrade as any];
+                            return { ...prev, [sid]: next };
+                        });
+                        setQuickEditTarget(null);
+                    }}
+                />
+            )}
+
+            {/* Modal de Aviso sobre Lançamento e Correção de Notas */}
+            {showGradeEntryNotice && (
+                <div className="fixed inset-0 z-[200] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
+                    <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full p-6 animate-fade-in border border-blue-100">
+                        <div className="flex items-center gap-3 mb-4">
+                            <div className="w-12 h-12 bg-blue-100 rounded-full flex items-center justify-center flex-shrink-0">
+                                <svg className="w-6 h-6 text-blue-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+                                </svg>
+                            </div>
+                            <div>
+                                <span className="text-xs font-bold text-blue-600 uppercase tracking-wider block">Aviso Importante</span>
+                                <h3 className="text-lg font-bold text-gray-900 leading-tight">Lançamento &amp; Correção de Notas</h3>
+                            </div>
+                        </div>
+
+                        <div className="space-y-3 text-gray-600 text-sm leading-relaxed mb-6">
+                            <p>
+                                Prezado(a) coordenador(a), agora você tem autonomia para lançar notas faltantes ou corrigir notas diretamente pelo aplicativo:
+                            </p>
+                            <p className="bg-blue-50 border-l-4 border-blue-500 p-3 text-blue-900 rounded-r-lg font-medium">
+                                Use o novo menu <strong>"Lançar / Corrigir Notas"</strong> na tela inicial ou o botão <strong>"Corrigir"</strong> dentro de <strong>Pendências de Notas</strong>.
+                            </p>
+                            <p>
+                                Todas as alterações ficam registradas automaticamente no histórico com o nome do(a) responsável, data e motivo, e o(a) professor(a) será avisado(a) caso tente editar uma nota alterada pela coordenação.
+                            </p>
+                        </div>
+
+                        <div className="flex flex-col gap-2">
+                            <button
+                                onClick={() => setShowGradeEntryNotice(false)}
+                                className="w-full px-4 py-2.5 bg-blue-900 hover:bg-blue-950 text-white rounded-xl font-bold transition-all shadow-sm shadow-blue-900/10 text-sm"
+                            >
+                                Entendi, obrigado!
+                            </button>
+                            <button
+                                onClick={() => {
+                                    try { localStorage.setItem(`hideCoordGradeEntryNotice_${coordinator.id}`, 'true'); } catch {}
+                                    setShowGradeEntryNotice(false);
+                                }}
+                                className="w-full px-4 py-2 text-gray-500 hover:text-gray-700 rounded-xl font-semibold transition-colors text-xs text-center"
+                            >
+                                Não mostrar este aviso novamente
+                            </button>
+                        </div>
                     </div>
                 </div>
             )}

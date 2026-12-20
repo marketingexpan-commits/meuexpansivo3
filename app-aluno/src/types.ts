@@ -223,6 +223,8 @@ export interface GradeEntry {
   id: string;
   studentId: string;
   teacherId?: string; // ID do professor que lançou a nota
+  coordinatorEdits?: Record<string, { coordinatorId: string; coordinatorName: string; at: string }>; // Última alteração feita pela coordenação, por campo (ex.: bimester1, bimester1_rec, recuperacaoFinal)
+  teacherEdits?: Record<string, { teacherId?: string; teacherName?: string; at: string }>; // Último lançamento/alteração feito pelo professor, por campo
   subject: string;
   bimesters: {
     bimester1: BimesterData;
