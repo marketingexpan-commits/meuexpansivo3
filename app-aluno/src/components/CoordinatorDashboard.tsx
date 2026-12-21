@@ -2558,14 +2558,18 @@ export const CoordinatorDashboard: React.FC<CoordinatorDashboardProps> = ({
 
             const studentGrades = pendingGradesMap[s.id] || [];
 
-            // Bimester Filter Logic: Is there a pendency in the SELECTED bimester for this student?
+            // Bimester Filter Logic: Is there a pendency in the SELECTED bimester (or Prova Final) for this student?
             const matchesBimester = quickBimesterFilter === 'all' || studentGrades.some(g => {
+                const isRecFinalPending = g.recuperacaoFinal !== null && g.recuperacaoFinal !== undefined && g.recuperacaoFinalApproved !== true;
+                if (quickBimesterFilter === 'final') return isRecFinalPending;
                 const bKey = `bimester${quickBimesterFilter}` as keyof typeof g.bimesters;
                 const b = g.bimesters[bKey];
-                return b && (
+                const bimesterPending = !!(b && (
                     (b.nota !== null && b.isNotaApproved !== true) ||
                     (b.recuperacao !== null && b.isRecuperacaoApproved !== true)
-                );
+                ));
+                // Include pending Prova Final when filtering 4th bimester
+                return bimesterPending || (Number(quickBimesterFilter) === 4 && isRecFinalPending);
             });
 
             const matchesSubject = quickSubjectFilter === 'all' || studentGrades.some(g => g.subject === quickSubjectFilter);
@@ -5033,7 +5037,7 @@ export const CoordinatorDashboard: React.FC<CoordinatorDashboardProps> = ({
                                     <label className="block text-xs font-bold text-gray-500 mb-1 uppercase tracking-wider">Filtrar por Bimestre</label>
                                     <select
                                         value={quickBimesterFilter}
-                                        onChange={(e) => setQuickBimesterFilter(e.target.value === 'all' ? 'all' : Number(e.target.value))}
+                                        onChange={(e) => setQuickBimesterFilter(e.target.value === 'all' || e.target.value === 'final' ? e.target.value : Number(e.target.value))}
                                         className="p-2.5 bg-white border border-gray-200 rounded-lg text-sm font-bold text-blue-950 focus:ring-2 focus:ring-blue-950 outline-none shadow-sm min-w-[140px]"
                                     >
                                         <option value="all">Todos os Bimestres</option>
@@ -5041,6 +5045,7 @@ export const CoordinatorDashboard: React.FC<CoordinatorDashboardProps> = ({
                                         <option value={2}>2º Bimestre</option>
                                         <option value={3}>3º Bimestre</option>
                                         <option value={4}>4º Bimestre</option>
+                                        <option value="final">Prova Final</option>
                                     </select>
                                 </div>
 
@@ -5245,7 +5250,7 @@ export const CoordinatorDashboard: React.FC<CoordinatorDashboardProps> = ({
                                                             return (
                                                                 <>
                                                                     {finalGrades.map(grade => {
-                                                                        const isRecFinalPending = grade.recuperacaoFinalApproved === false;
+                                                                        const isRecFinalPending = grade.recuperacaoFinal !== null && grade.recuperacaoFinal !== undefined && grade.recuperacaoFinalApproved !== true;
                                                                         const studentGradeId    = (student as any).gradeId || '';
                                                                         const studentGradeLevel = student.gradeLevel || '';
                                                                         const tName =
@@ -5413,8 +5418,8 @@ export const CoordinatorDashboard: React.FC<CoordinatorDashboardProps> = ({
                                                                                     {grade.mediaAnual >= 0 ? formatGrade(grade.mediaAnual) : '-'}
                                                                                 </td>
 
-                                                                                <td className={`px-1 py-2 text-center font-bold text-red-600 border-r border-gray-300 ${isRecFinalPending ? 'bg-yellow-100 ring-inset ring-2 ring-yellow-300' : ''}`}>
-                                                                                    {grade.recuperacaoFinalApproved !== false ? formatGrade(grade.recuperacaoFinal) : '-'}
+                                                                                <td className={`relative px-1 py-2 text-center font-bold text-red-600 border-r border-gray-300 ${isRecFinalPending ? 'bg-yellow-100 ring-inset ring-2 ring-yellow-300' : ''}`}>
+                                                                                    {formatGrade(grade.recuperacaoFinal)}
                                                                                     {isRecFinalPending && <span className="absolute top-0 right-0 w-1.5 h-1.5 bg-orange-600 rounded-full animate-pulse" title="Prova Final Pendente"></span>}
                                                                                 </td>
 
