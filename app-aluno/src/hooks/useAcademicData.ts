@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { db } from '../firebaseConfig';
 import { AcademicSegment, AcademicGrade, AcademicSubject, ClassSchedule, CurriculumMatrix } from '../types';
 import { EDUCATION_LEVELS, GRADES_BY_LEVEL, DEFAULT_SUBJECTS } from '../utils/academicDefaults';
@@ -10,11 +10,12 @@ export function useAcademicData() {
     const [schedules, setSchedules] = useState<ClassSchedule[]>([]);
     const [matrices, setMatrices] = useState<CurriculumMatrix[]>([]);
     const [loading, setLoading] = useState(true);
+    const [loadError, setLoadError] = useState(false);
 
-    useEffect(() => {
-        const fetchData = async () => {
-            setLoading(true);
-            try {
+    const fetchData = useCallback(async () => {
+        setLoading(true);
+        setLoadError(false);
+        try {
                 let segmentsData: AcademicSegment[] = [];
                 let gradesData: AcademicGrade[] = [];
                 let subjectsData: AcademicSubject[] = [];
@@ -101,6 +102,7 @@ export function useAcademicData() {
 
             } catch (error) {
                 console.error("Error loading academic data:", error);
+                setLoadError(true);
 
                 // Final Emergency Fallbacks
                 setSegments(EDUCATION_LEVELS.map((name, idx) => ({ id: `err-seg-${idx}`, name, order: idx, isActive: true })));
@@ -121,13 +123,14 @@ export function useAcademicData() {
                     order: idx,
                     weeklyHours: {}
                 })));
-            } finally {
-                setLoading(false);
-            }
-        };
-
-        fetchData();
+        } finally {
+            setLoading(false);
+        }
     }, []);
 
-    return { segments, grades, subjects, schedules, matrices, loading };
+    useEffect(() => {
+        fetchData();
+    }, [fetchData]);
+
+    return { segments, grades, subjects, schedules, matrices, loading, loadError, refetch: fetchData };
 }

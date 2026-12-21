@@ -157,6 +157,8 @@ interface StudentDashboardProps {
     schoolMessages?: SchoolMessage[];
     announcements?: Announcement[];
     studentLicenses?: StudentLicense[];
+    dataLoadError?: boolean;
+    onRetryDataLoad?: () => void;
     onCreateNotification?: (title: string, message: string, studentId?: string, teacherId?: string) => Promise<void>;
     [key: string]: any;
 }
@@ -191,8 +193,39 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
     classSchedules = [],
     schoolMessages = [],
     announcements = [],
-    studentLicenses = []
+    studentLicenses = [],
+    dataLoadError = false,
+    onRetryDataLoad
 }) => {
+    const { subjects: academicSubjects, matrices, grades: allGrades, loading: loadingAcademic, loadError: academicLoadError, refetch: refetchAcademic } = useAcademicData();
+    const [isOffline, setIsOffline] = useState<boolean>(() => typeof navigator !== 'undefined' ? !navigator.onLine : false);
+    const [retryingData, setRetryingData] = useState<boolean>(false);
+    useEffect(() => {
+        const goOffline = () => setIsOffline(true);
+        const goOnline = () => {
+            setIsOffline(false);
+            setRetryingData(true);
+            refetchAcademic();
+            onRetryDataLoad?.();
+            setTimeout(() => setRetryingData(false), 1500);
+        };
+        window.addEventListener('offline', goOffline);
+        window.addEventListener('online', goOnline);
+        return () => {
+            window.removeEventListener('offline', goOffline);
+            window.removeEventListener('online', goOnline);
+        };
+    }, [onRetryDataLoad, refetchAcademic]);
+
+    const handleRetryBoletim = () => {
+        const offlineNow = typeof navigator !== 'undefined' ? !navigator.onLine : false;
+        setIsOffline(offlineNow);
+        if (offlineNow) return;
+        setRetryingData(true);
+        refetchAcademic();
+        onRetryDataLoad?.();
+        setTimeout(() => setRetryingData(false), 1500);
+    };
     const hasMusicTeacher = useMemo(() => {
         return (teachers || []).some(t => t.subjects?.includes('disc_musica' as any));
     }, [teachers]);
@@ -527,7 +560,6 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
         return `${first} ${middle} ${last}`;
     };
 
-    const { subjects: academicSubjects, matrices, grades: allGrades, loading: loadingAcademic } = useAcademicData();
     const [isModalOpen, setIsModalOpen] = useState(false);
     const [modalContent, setModalContent] = useState({ title: '', tip: '' });
     const [isLoadingAI, setIsLoadingAI] = useState(false);
@@ -2593,8 +2625,63 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                                             )}
                                         </div>
                                     </div>
-                                ) : (
+                                ) : (() => {
+                                    const hasStudentGrades = (grades || []).some(g => g.studentId === student.id);
+                                    const hasConnectionProblem = isOffline || dataLoadError || academicLoadError;
+
+                                    if (loadingAcademic || retryingData) {
+                                        return (
+                                            <div className="py-12 px-4 text-center bg-blue-50/50 border border-blue-100 rounded-xl my-4">
+                                                <div className="w-8 h-8 border-4 border-blue-900 border-t-transparent rounded-full animate-spin mx-auto mb-3" />
+                                                <p className="text-sm font-bold text-blue-950">Carregando boletim escolar...</p>
+                                                <p className="text-xs text-gray-500 mt-1">Aguarde enquanto carregamos os dados atualizados.</p>
+                                            </div>
+                                        );
+                                    }
+
+                                    if (hasConnectionProblem && (!hasStudentGrades || (classSchedules || []).length === 0)) {
+                                        return (
+                                            <div className="py-10 px-6 text-center bg-amber-50 border border-amber-200 rounded-xl my-4 max-w-xl mx-auto">
+                                                <div className="w-12 h-12 bg-amber-100 text-amber-700 rounded-full flex items-center justify-center mx-auto mb-3">
+                                                    <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 9v2m0 4h.01M5.07 19h13.86c1.54 0 2.5-1.67 1.73-3L13.73 4c-.77-1.33-2.69-1.33-3.46 0L3.34 16c-.77 1.33.19 3 1.73 3z" />
+                                                    </svg>
+                                                </div>
+                                                <h4 className="text-base font-bold text-amber-950 mb-1">
+                                                    {isOffline ? 'Sem conexão com a internet' : 'Não foi possível carregar o boletim'}
+                                                </h4>
+                                                <p className="text-sm text-amber-900 leading-relaxed mb-4">
+                                                    Não foi possível carregar o boletim neste momento. Verifique sua conexão com a internet e tente novamente.
+                                                </p>
+                                                <button
+                                                    type="button"
+                                                    onClick={handleRetryBoletim}
+                                                    disabled={retryingData}
+                                                    className="px-5 py-2.5 bg-blue-950 hover:bg-black text-white text-xs font-bold uppercase tracking-wider rounded-xl shadow-sm transition-colors disabled:opacity-60"
+                                                >
+                                                    {retryingData ? 'Tentando...' : 'Tentar novamente'}
+                                                </button>
+                                            </div>
+                                        );
+                                    }
+
+                                    return (
                                     <>
+                                        {hasConnectionProblem && (
+                                            <div className="mb-3 p-3 bg-amber-50 border border-amber-300 rounded-lg flex flex-wrap items-center justify-between gap-2 text-xs text-amber-900 print:hidden">
+                                                <span>
+                                                    <strong>Conexão instável ou sem internet:</strong> alguns dados do boletim podem não estar atualizados.
+                                                </span>
+                                                <button
+                                                    type="button"
+                                                    onClick={handleRetryBoletim}
+                                                    disabled={retryingData}
+                                                    className="px-3 py-1 bg-amber-700 hover:bg-amber-800 text-white font-bold rounded-lg disabled:opacity-60"
+                                                >
+                                                    {retryingData ? 'Atualizando...' : 'Atualizar'}
+                                                </button>
+                                            </div>
+                                        )}
                                         <div className="overflow-auto w-full border border-gray-200 rounded-lg pb-4 print:pb-0 print:overflow-visible print:border-none print-force-landscape" style={{ maxHeight: '75vh' }}>
                                             <table className="min-w-[1000px] print:min-w-0 print:w-full divide-y divide-gray-200 border border-gray-300 text-sm print:text-[8px] print:leading-tight relative">
                                                 <thead className="bg-blue-50 print:bg-gray-100 sticky top-0 z-20 shadow-sm">
@@ -3007,7 +3094,8 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                                         </div>
 
                                     </>
-                                )}
+                                    );
+                                })()}
                                 {!isEarlyChildhood && filteredStudentGrades.length > 0 && (
                                     <div className="mt-4 p-3 bg-gray-50 border border-gray-200 rounded text-[10px] text-gray-500 leading-relaxed text-center print:text-xs">
                                         <p className="font-bold mb-1">Sobre a frequência</p>

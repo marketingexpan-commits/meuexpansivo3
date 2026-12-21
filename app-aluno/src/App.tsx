@@ -67,6 +67,8 @@ const AppContent: React.FC = () => {
 
 
   const [loginError, setLoginError] = useState<string>('');
+  const [studentDataError, setStudentDataError] = useState<boolean>(false);
+  const [dataReloadKey, setDataReloadKey] = useState<number>(0);
 
   const [initialLoad, setInitialLoad] = useState({
     students: false,
@@ -279,12 +281,14 @@ const AppContent: React.FC = () => {
     }, userUnit));
 
     if (session.role === UserRole.STUDENT) {
+      setStudentDataError(false);
       // Student Data Scoping
       unsubs.push(db.collection('grades').where('studentId', '==', userId).onSnapshot(snap => {
         setGrades(snap.docs.map(doc => doc.data() as GradeEntry));
         setInitialLoad(prev => ({ ...prev, grades: true }));
       }, (err) => {
         console.error("Grades listen error:", err);
+        setStudentDataError(true);
         setInitialLoad(prev => ({ ...prev, grades: true }));
       }));
 
@@ -356,6 +360,7 @@ const AppContent: React.FC = () => {
           setInitialLoad(prev => ({ ...prev, attendance: true }));
         }, (err) => {
           console.error("Attendance listen error:", err);
+          setStudentDataError(true);
           setInitialLoad(prev => ({ ...prev, attendance: true }));
         }));
 
@@ -676,7 +681,7 @@ const AppContent: React.FC = () => {
     }
 
     return () => unsubs.forEach(u => u());
-  }, [session.role, session.user]);
+  }, [session.role, session.user, dataReloadKey]);
 
   const seedDatabase = async () => {
     if (!ALLOW_MOCK_LOGIN) return;
@@ -1585,6 +1590,8 @@ const AppContent: React.FC = () => {
           schoolMessages={schoolMessages}
           announcements={announcements}
           studentLicenses={studentLicenses}
+          dataLoadError={studentDataError}
+          onRetryDataLoad={() => { setStudentDataError(false); setDataReloadKey(k => k + 1); }}
         />
         <BackToTopButton />
       </>
