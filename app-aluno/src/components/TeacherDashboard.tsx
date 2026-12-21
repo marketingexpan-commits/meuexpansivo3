@@ -983,6 +983,42 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
         } else { setCurrentGradeData(null); }
     }, []);
 
+    // Notas carregadas sob demanda apenas para o aluno selecionado (em tempo real)
+    const [studentGrades, setStudentGrades] = useState<GradeEntry[]>([]);
+    const [loadingStudentGrades, setLoadingStudentGrades] = useState<boolean>(false);
+    const [studentGradesError, setStudentGradesError] = useState<string | null>(null);
+
+    useEffect(() => {
+        if (!selectedStudent || isEarlyChildhoodStudent) {
+            setStudentGrades([]);
+            setLoadingStudentGrades(false);
+            setStudentGradesError(null);
+            return;
+        }
+        setLoadingStudentGrades(true);
+        setStudentGradesError(null);
+        const unsub = db.collection('grades')
+            .where('studentId', '==', selectedStudent.id)
+            .onSnapshot(
+                (snap) => {
+                    const loaded = snap.docs.map(d => ({ id: d.id, ...d.data() } as GradeEntry));
+                    setStudentGrades(loaded);
+                    setLoadingStudentGrades(false);
+                },
+                (err) => {
+                    console.error('Erro ao carregar notas do aluno:', err);
+                    setStudentGradesError('Não foi possível carregar as notas deste aluno. Verifique sua conexão com a internet.');
+                    setLoadingStudentGrades(false);
+                }
+            );
+        return () => unsub();
+    }, [selectedStudent?.id, isEarlyChildhoodStudent]);
+
+    const effectiveStudentGrades = useMemo(
+        () => (selectedStudent && !isEarlyChildhoodStudent ? studentGrades : grades),
+        [selectedStudent, isEarlyChildhoodStudent, studentGrades, grades]
+    );
+
     useEffect(() => {
         if (!selectedStudent) { setCurrentGradeData(null); setCurrentReport(null); return; }
         if (isEarlyChildhoodStudent) {
@@ -996,10 +1032,10 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
             }
             setCurrentGradeData(null); setNota(''); setRecuperacao(''); setFaltas(''); setTopic(''); setNotaRecFinal('');
         } else {
-            reloadGradeInputState(selectedStudent, selectedSubject, selectedStage, grades);
+            reloadGradeInputState(selectedStudent, selectedSubject, selectedStage, effectiveStudentGrades);
             setCurrentReport(null);
         }
-    }, [selectedStudent, selectedSemester, isEarlyChildhoodStudent, earlyChildhoodReports, selectedSubject, selectedStage, grades, reloadGradeInputState]);
+    }, [selectedStudent, selectedSemester, isEarlyChildhoodStudent, earlyChildhoodReports, selectedSubject, selectedStage, effectiveStudentGrades, reloadGradeInputState]);
 
     // Scroll Listener removed (Global used)
 
@@ -1017,126 +1053,164 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
 
     const handleInputChange = (setter: React.Dispatch<React.SetStateAction<number | ''>>) => (e: React.ChangeEvent<HTMLInputElement>) => { setter(e.target.value === '' ? '' : parseFloat(e.target.value)); };
 
+    const withTimeout = <T,>(promise: Promise<T>, ms: number = 12000): Promise<T> =>
+        Promise.race([
+            promise,
+            new Promise<never>((_, reject) => setTimeout(() => reject(new Error('TIMEOUT')), ms))
+        ]);
+
     const handleGradeSubmit = async (e: React.FormEvent) => {
         e.preventDefault(); if (!selectedStudent || !selectedSubject) return alert("Selecione um aluno e uma disciplina.");
-        const existingGrade = grades.find(g => g.studentId === selectedStudent.id && g.subject === selectedSubject);
-
-        // Avisa o professor caso a coordenação tenha lançado/alterado esta etapa
-        const coordEdit = existingGrade?.coordinatorEdits?.[selectedStage];
-        if (coordEdit) {
-            const coordDate = coordEdit.at ? new Date(coordEdit.at).toLocaleDateString('pt-BR') : '';
-            const ok = window.confirm(
-                `Atenção: O(a) coordenador(a) ${coordEdit.coordinatorName} lançou/alterou esta nota${coordDate ? ` em ${coordDate}` : ''}.\n\nDeseja alterar mesmo assim?`
-            );
-            if (!ok) return;
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+            alert('Sem conexão com a internet! A nota NÃO foi salva. Conecte-se e tente novamente.');
+            return;
         }
-
         setIsSaving(true);
-        const baseBimesters = existingGrade?.bimesters || { bimester1: { nota: null, recuperacao: null, media: 0, faltas: 0 }, bimester2: { nota: null, recuperacao: null, media: 0, faltas: 0 }, bimester3: { nota: null, recuperacao: null, media: 0, faltas: 0 }, bimester4: { nota: null, recuperacao: null, media: 0, faltas: 0 } };
-        let newBimesters = { ...baseBimesters }; let newRecFinal = existingGrade?.recuperacaoFinal ?? null;
-        if (selectedStage === 'recuperacaoFinal') { newRecFinal = notaRecFinal !== '' ? Number(notaRecFinal) : null; }
-        else {
-            const bimesterKey = selectedStage.replace('_rec', '') as keyof GradeEntry['bimesters'];
-            const isRecoveryView = selectedStage.includes('_rec');
-            const currentData = newBimesters[bimesterKey];
-
-            const notaToSave = isRecoveryView ? currentData.nota : (nota !== '' ? Number(nota) : null);
-            const recToSave = !isRecoveryView ? currentData.recuperacao : (recuperacao !== '' ? Number(recuperacao) : null);
-
-            // USE CALCULATED ABSENCES HERE
-            const bimesterNumber = Number(bimesterKey.replace('bimester', '')) as 1 | 2 | 3 | 4;
-            const autoAbsences = calculatedAbsences[bimesterNumber] || 0;
-            const faltasToSave = autoAbsences;
-
-            const rawBimesterData: BimesterData = {
-                nota: notaToSave,
-                recuperacao: recToSave,
-                faltas: faltasToSave,
-                media: 0,
-                difficultyTopic: topic,
-                isApproved: isRecoveryView ? (recToSave === null ? true : false) : (notaToSave === null ? true : false),
-                isNotaApproved: isRecoveryView ? (currentData.isNotaApproved ?? true) : (notaToSave === null ? true : false),
-                isRecuperacaoApproved: isRecoveryView ? (recToSave === null ? true : false) : (currentData.isRecuperacaoApproved ?? true)
-            };
-            newBimesters[bimesterKey] = calculateBimesterMedia(rawBimesterData);
-        }
-
-        // Sanitize bimesters to ensure no undefined values (legacy support)
-        const sanitizedBimesters = Object.entries(newBimesters).reduce((acc, [key, data]) => {
-            const bimesterData = data as BimesterData;
-            acc[key as keyof typeof newBimesters] = {
-                ...bimesterData,
-                isApproved: bimesterData.isApproved ?? true,
-                isNotaApproved: bimesterData.isNotaApproved ?? true,
-                isRecuperacaoApproved: bimesterData.isRecuperacaoApproved ?? true
-            };
-            return acc;
-        }, {} as typeof newBimesters);
-
-        const now = new Date().toISOString();
-        const finalData = calculateFinalData(sanitizedBimesters, newRecFinal, isYearFinished);
-        const gradeToSave: GradeEntry = {
-            id: existingGrade ? existingGrade.id : `grade-${Date.now()}-${Math.random().toString(36).substr(2, 5)}`,
-            studentId: selectedStudent.id,
-            subject: selectedSubject,
-            bimesters: sanitizedBimesters,
-            recuperacaoFinal: newRecFinal,
-            // Ensure recuperacaoFinalApproved is never undefined. Default to true if existing is missing/undefined (legacy).
-            recuperacaoFinalApproved: selectedStage === 'recuperacaoFinal' ? false : (existingGrade?.recuperacaoFinalApproved ?? true),
-            ...(existingGrade?.coordinatorEdits ? { coordinatorEdits: existingGrade.coordinatorEdits } : {}),
-            teacherEdits: {
-                ...(existingGrade?.teacherEdits || {}),
-                [selectedStage]: { teacherId: teacher.id, teacherName: teacher.name, at: now }
-            },
-            ...finalData,
-            lastUpdated: now
-        };
-        await onSaveGrade(gradeToSave, false);
-
-        // Registra no histórico apenas quando o professor altera uma nota já existente
-        let histField: 'nota' | 'recuperacao' | 'recuperacaoFinal' = 'nota';
-        let histBimester: number | null = null;
-        let histOld: number | null = null;
-        let histNew: number | null = null;
-        if (selectedStage === 'recuperacaoFinal') {
-            histField = 'recuperacaoFinal';
-            histOld = existingGrade?.recuperacaoFinal ?? null;
-            histNew = newRecFinal;
-        } else {
-            const bKey = selectedStage.replace('_rec', '') as keyof GradeEntry['bimesters'];
-            const isRec = selectedStage.includes('_rec');
-            histField = isRec ? 'recuperacao' : 'nota';
-            histBimester = Number(bKey.replace('bimester', ''));
-            histOld = isRec ? (baseBimesters[bKey]?.recuperacao ?? null) : (baseBimesters[bKey]?.nota ?? null);
-            histNew = isRec ? (sanitizedBimesters[bKey]?.recuperacao ?? null) : (sanitizedBimesters[bKey]?.nota ?? null);
-        }
-        if (histOld !== null && histOld !== histNew) {
+        try {
+            // Busca direto no servidor do Firestore o documento mais recente do aluno+disciplina
+            // (source: 'server' também garante que há internet real antes de gravar no cache local)
+            let existingGrade = effectiveStudentGrades.find(g => g.studentId === selectedStudent.id && g.subject === selectedSubject);
             try {
-                await db.collection('grade_history').doc().set({
-                    gradeId: gradeToSave.id,
-                    studentId: selectedStudent.id,
-                    studentName: selectedStudent.name,
-                    unit: selectedStudent.unit,
-                    gradeLevel: selectedStudent.gradeLevel,
-                    schoolClass: selectedStudent.schoolClass,
-                    subject: selectedSubject,
-                    bimester: histBimester,
-                    field: histField,
-                    oldValue: histOld,
-                    newValue: histNew,
-                    action: 'update',
-                    reason: coordEdit ? `Alterado após coordenação (${coordEdit.coordinatorName})` : null,
-                    actorRole: 'teacher',
-                    actorId: teacher.id,
-                    actorName: teacher.name,
-                    timestamp: now
-                });
-            } catch (err) {
-                console.error('Erro ao gravar histórico de alteração de nota:', err);
+                const freshSnap = await withTimeout(
+                    db.collection('grades')
+                        .where('studentId', '==', selectedStudent.id)
+                        .where('subject', '==', selectedSubject)
+                        .get({ source: 'server' }),
+                    12000
+                );
+                if (!freshSnap.empty) {
+                    const freshDocs = freshSnap.docs.map(d => ({ id: d.id, ...d.data() } as GradeEntry));
+                    freshDocs.sort((a, b) => (b.lastUpdated || '').localeCompare(a.lastUpdated || ''));
+                    existingGrade = freshDocs[0];
+                }
+            } catch (readErr) {
+                console.error('Erro ao consultar nota atual no Firestore:', readErr);
+                alert('Sem conexão com o servidor! A nota NÃO foi salva. Verifique sua internet e tente novamente.');
+                return;
             }
-        }
 
-        setIsSaving(false); alert(`Dados de ${getStageDisplay(selectedStage)} salvos com sucesso!`);
+            // Avisa o professor caso a coordenação tenha lançado/alterado esta etapa
+            const coordEdit = existingGrade?.coordinatorEdits?.[selectedStage];
+            if (coordEdit) {
+                const coordDate = coordEdit.at ? new Date(coordEdit.at).toLocaleDateString('pt-BR') : '';
+                const ok = window.confirm(
+                    `Atenção: O(a) coordenador(a) ${coordEdit.coordinatorName} lançou/alterou esta nota${coordDate ? ` em ${coordDate}` : ''}.\n\nDeseja alterar mesmo assim?`
+                );
+                if (!ok) return;
+            }
+
+            const baseBimesters = existingGrade?.bimesters || { bimester1: { nota: null, recuperacao: null, media: 0, faltas: 0 }, bimester2: { nota: null, recuperacao: null, media: 0, faltas: 0 }, bimester3: { nota: null, recuperacao: null, media: 0, faltas: 0 }, bimester4: { nota: null, recuperacao: null, media: 0, faltas: 0 } };
+            let newBimesters = { ...baseBimesters }; let newRecFinal = existingGrade?.recuperacaoFinal ?? null;
+            if (selectedStage === 'recuperacaoFinal') { newRecFinal = notaRecFinal !== '' ? Number(notaRecFinal) : null; }
+            else {
+                const bimesterKey = selectedStage.replace('_rec', '') as keyof GradeEntry['bimesters'];
+                const isRecoveryView = selectedStage.includes('_rec');
+                const currentData = newBimesters[bimesterKey];
+
+                const notaToSave = isRecoveryView ? currentData.nota : (nota !== '' ? Number(nota) : null);
+                const recToSave = !isRecoveryView ? currentData.recuperacao : (recuperacao !== '' ? Number(recuperacao) : null);
+
+                // USE CALCULATED ABSENCES HERE
+                const bimesterNumber = Number(bimesterKey.replace('bimester', '')) as 1 | 2 | 3 | 4;
+                const autoAbsences = calculatedAbsences[bimesterNumber] || 0;
+                const faltasToSave = autoAbsences;
+
+                const rawBimesterData: BimesterData = {
+                    nota: notaToSave,
+                    recuperacao: recToSave,
+                    faltas: faltasToSave,
+                    media: 0,
+                    difficultyTopic: topic,
+                    isApproved: isRecoveryView ? (recToSave === null ? true : false) : (notaToSave === null ? true : false),
+                    isNotaApproved: isRecoveryView ? (currentData.isNotaApproved ?? true) : (notaToSave === null ? true : false),
+                    isRecuperacaoApproved: isRecoveryView ? (recToSave === null ? true : false) : (currentData.isRecuperacaoApproved ?? true)
+                };
+                newBimesters[bimesterKey] = calculateBimesterMedia(rawBimesterData);
+            }
+
+            // Sanitize bimesters to ensure no undefined values (legacy support)
+            const sanitizedBimesters = Object.entries(newBimesters).reduce((acc, [key, data]) => {
+                const bimesterData = data as BimesterData;
+                acc[key as keyof typeof newBimesters] = {
+                    ...bimesterData,
+                    isApproved: bimesterData.isApproved ?? true,
+                    isNotaApproved: bimesterData.isNotaApproved ?? true,
+                    isRecuperacaoApproved: bimesterData.isRecuperacaoApproved ?? true
+                };
+                return acc;
+            }, {} as typeof newBimesters);
+
+            const now = new Date().toISOString();
+            const finalData = calculateFinalData(sanitizedBimesters, newRecFinal, isYearFinished);
+            const gradeToSave: GradeEntry = {
+                ...(existingGrade || {}),
+                id: existingGrade ? existingGrade.id : `grade-${Date.now()}-${Math.random().toString(36).substr(2, 5)}`,
+                studentId: selectedStudent.id,
+                subject: selectedSubject,
+                bimesters: sanitizedBimesters,
+                recuperacaoFinal: newRecFinal,
+                // Ensure recuperacaoFinalApproved is never undefined. Default to true if existing is missing/undefined (legacy).
+                recuperacaoFinalApproved: selectedStage === 'recuperacaoFinal' ? false : (existingGrade?.recuperacaoFinalApproved ?? true),
+                ...(existingGrade?.coordinatorEdits ? { coordinatorEdits: existingGrade.coordinatorEdits } : {}),
+                teacherEdits: {
+                    ...(existingGrade?.teacherEdits || {}),
+                    [selectedStage]: { teacherId: teacher.id, teacherName: teacher.name, at: now }
+                },
+                ...finalData,
+                lastUpdated: now
+            };
+            await withTimeout(onSaveGrade(gradeToSave, false), 12000);
+
+            // Registra no histórico apenas quando o professor altera uma nota já existente
+            let histField: 'nota' | 'recuperacao' | 'recuperacaoFinal' = 'nota';
+            let histBimester: number | null = null;
+            let histOld: number | null = null;
+            let histNew: number | null = null;
+            if (selectedStage === 'recuperacaoFinal') {
+                histField = 'recuperacaoFinal';
+                histOld = existingGrade?.recuperacaoFinal ?? null;
+                histNew = newRecFinal;
+            } else {
+                const bKey = selectedStage.replace('_rec', '') as keyof GradeEntry['bimesters'];
+                const isRec = selectedStage.includes('_rec');
+                histField = isRec ? 'recuperacao' : 'nota';
+                histBimester = Number(bKey.replace('bimester', ''));
+                histOld = isRec ? (baseBimesters[bKey]?.recuperacao ?? null) : (baseBimesters[bKey]?.nota ?? null);
+                histNew = isRec ? (sanitizedBimesters[bKey]?.recuperacao ?? null) : (sanitizedBimesters[bKey]?.nota ?? null);
+            }
+            if (histOld !== null && histOld !== histNew) {
+                try {
+                    await db.collection('grade_history').doc().set({
+                        gradeId: gradeToSave.id,
+                        studentId: selectedStudent.id,
+                        studentName: selectedStudent.name,
+                        unit: selectedStudent.unit,
+                        gradeLevel: selectedStudent.gradeLevel,
+                        schoolClass: selectedStudent.schoolClass,
+                        subject: selectedSubject,
+                        bimester: histBimester,
+                        field: histField,
+                        oldValue: histOld,
+                        newValue: histNew,
+                        action: 'update',
+                        reason: coordEdit ? `Alterado após coordenação (${coordEdit.coordinatorName})` : null,
+                        actorRole: 'teacher',
+                        actorId: teacher.id,
+                        actorName: teacher.name,
+                        timestamp: now
+                    });
+                } catch (err) {
+                    console.error('Erro ao gravar histórico de alteração de nota:', err);
+                }
+            }
+
+            alert(`Dados de ${getStageDisplay(selectedStage)} salvos com sucesso!`);
+        } catch (err) {
+            console.error('Erro ao salvar lançamento:', err);
+            alert('ATENÇÃO: A nota NÃO foi salva! Verifique sua conexão com a internet e tente novamente.');
+        } finally {
+            setIsSaving(false);
+        }
     };
 
     const handleCompetencyChange = (fieldId: string, competencyId: string, status: CompetencyStatus) => {
@@ -1347,6 +1421,24 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
 
                 const updates: Promise<void>[] = [];
 
+                // Busca em lote apenas os documentos de notas dos alunos desta turma (1 consulta por lote de 30)
+                const classGradesMap = new Map<string, GradeEntry>();
+                const studentIds = attendanceStudents.map(s => s.id);
+                for (let i = 0; i < studentIds.length; i += 30) {
+                    const snap = await db.collection('grades')
+                        .where('studentId', 'in', studentIds.slice(i, i + 30))
+                        .get();
+                    snap.docs.forEach(d => {
+                        const data = { id: d.id, ...d.data() } as GradeEntry;
+                        if (data.subject === attendanceSubject) {
+                            const prev = classGradesMap.get(data.studentId);
+                            if (!prev || (data.lastUpdated || '') > (prev.lastUpdated || '')) {
+                                classGradesMap.set(data.studentId, data);
+                            }
+                        }
+                    });
+                }
+
                 for (const student of attendanceStudents) {
                     // Calculate Total Absences for this Student/Bimester
                     let totalAbsences = 0;
@@ -1372,35 +1464,37 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
                         }
                     });
 
-                    // Find or Create partial Grade Entry
-                    const existingGrade = grades.find(g => g.studentId === student.id && g.subject === attendanceSubject);
-                    const baseBimesters = existingGrade?.bimesters || {
-                        bimester1: { nota: null, recuperacao: null, media: 0, faltas: 0 },
-                        bimester2: { nota: null, recuperacao: null, media: 0, faltas: 0 },
-                        bimester3: { nota: null, recuperacao: null, media: 0, faltas: 0 },
-                        bimester4: { nota: null, recuperacao: null, media: 0, faltas: 0 }
-                    };
+                    // Atualiza apenas o campo de faltas para nunca sobrescrever notas lançadas
+                    const existingGrade = classGradesMap.get(student.id);
+                    const currentFaltas = existingGrade?.bimesters?.[bimesterKey]?.faltas ?? 0;
+                    if (currentFaltas === totalAbsences) continue;
 
-                    const currentBimesterData = baseBimesters[bimesterKey];
-                    if (currentBimesterData.faltas === totalAbsences) continue;
-
-                    const newBimesterData = { ...currentBimesterData, faltas: totalAbsences };
-                    const newBimesters = { ...baseBimesters, [bimesterKey]: newBimesterData };
-
-                    const finalData = calculateFinalData(newBimesters, existingGrade?.recuperacaoFinal ?? null, isYearFinished);
-
-                    const gradeToSave: GradeEntry = {
-                        ...(existingGrade || {}),
-                        id: existingGrade ? existingGrade.id : `grade-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`,
-                        studentId: student.id,
-                        subject: attendanceSubject,
-                        bimesters: newBimesters,
-                        recuperacaoFinal: existingGrade?.recuperacaoFinal ?? null,
-                        ...finalData,
-                        lastUpdated: new Date().toISOString()
-                    };
-
-                    updates.push(onSaveGrade(gradeToSave, true)); // skipNotification = true para chamadas
+                    if (existingGrade) {
+                        updates.push(
+                            db.collection('grades').doc(existingGrade.id).update({
+                                [`bimesters.${bimesterKey}.faltas`]: totalAbsences
+                            })
+                        );
+                    } else if (totalAbsences > 0) {
+                        const baseBimesters = {
+                            bimester1: { nota: null, recuperacao: null, media: -1, faltas: 0 },
+                            bimester2: { nota: null, recuperacao: null, media: -1, faltas: 0 },
+                            bimester3: { nota: null, recuperacao: null, media: -1, faltas: 0 },
+                            bimester4: { nota: null, recuperacao: null, media: -1, faltas: 0 }
+                        };
+                        baseBimesters[bimesterKey].faltas = totalAbsences;
+                        const finalData = calculateFinalData(baseBimesters, null, isYearFinished);
+                        const gradeToSave: GradeEntry = {
+                            id: `grade-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`,
+                            studentId: student.id,
+                            subject: attendanceSubject,
+                            bimesters: baseBimesters,
+                            recuperacaoFinal: null,
+                            ...finalData,
+                            lastUpdated: new Date().toISOString()
+                        };
+                        updates.push(onSaveGrade(gradeToSave, true));
+                    }
                 }
 
                 if (updates.length > 0) {
@@ -1442,8 +1536,25 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
                     // Filter only students affected (who had an absence in this record)
                     const affectedStudents = attendanceStudents.filter(s => existingRecord.studentStatus[s.id] === AttendanceStatus.ABSENT);
 
+                    const affectedGradesMap = new Map<string, GradeEntry>();
+                    const affectedIds = affectedStudents.map(s => s.id);
+                    for (let i = 0; i < affectedIds.length; i += 30) {
+                        const snap = await db.collection('grades')
+                            .where('studentId', 'in', affectedIds.slice(i, i + 30))
+                            .get();
+                        snap.docs.forEach(d => {
+                            const data = { id: d.id, ...d.data() } as GradeEntry;
+                            if (data.subject === attendanceSubject) {
+                                const prev = affectedGradesMap.get(data.studentId);
+                                if (!prev || (data.lastUpdated || '') > (prev.lastUpdated || '')) {
+                                    affectedGradesMap.set(data.studentId, data);
+                                }
+                            }
+                        });
+                    }
+
                     for (const student of affectedStudents) {
-                        const existingGrade = grades.find(g => g.studentId === student.id && g.subject === attendanceSubject);
+                        const existingGrade = affectedGradesMap.get(student.id);
                         if (!existingGrade) continue;
 
                         // Calculate totals excluding the current recordId
@@ -1472,21 +1583,12 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
                             }
                         });
 
-                        const baseBimesters = existingGrade.bimesters;
-                        const currentBimesterData = baseBimesters[bimesterKey];
-                        const newBimesterData = { ...currentBimesterData, faltas: totalAbsences };
-                        const newBimesters = { ...baseBimesters, [bimesterKey]: newBimesterData };
-
-                        const finalData = calculateFinalData(newBimesters, existingGrade.recuperacaoFinal ?? null, isYearFinished);
-
-                        const gradeToSave: GradeEntry = {
-                            ...existingGrade,
-                            bimesters: newBimesters,
-                            ...finalData,
-                            lastUpdated: new Date().toISOString()
-                        };
-
-                        updates.push(onSaveGrade(gradeToSave, true)); // skipNotification = true para exclusão de chamada
+                        // Atualiza somente o campo de faltas para nunca sobrescrever notas
+                        updates.push(
+                            db.collection('grades').doc(existingGrade.id).update({
+                                [`bimesters.${bimesterKey}.faltas`]: totalAbsences
+                            })
+                        );
                     }
 
                     if (updates.length > 0) {
@@ -3019,7 +3121,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
                                                             value={selectedSubject}
                                                             onChange={(e) => {
                                                                 setSelectedSubject(e.target.value);
-                                                                if (selectedStudent) reloadGradeInputState(selectedStudent, e.target.value, selectedStage, grades);
+                                                                if (selectedStudent) reloadGradeInputState(selectedStudent, e.target.value, selectedStage, effectiveStudentGrades);
                                                             }}
                                                             className="w-full p-2.5 border border-gray-300 rounded-md bg-gray-50 font-medium text-blue-950"
                                                             required
@@ -3046,6 +3148,17 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
 
                                                 {selectedSubject && (
                                                     <div className="space-y-6 animate-fade-in-up">
+                                                        {loadingStudentGrades && (
+                                                            <div className="p-3 bg-blue-50 border border-blue-200 rounded-lg text-xs text-blue-900 font-semibold flex items-center gap-2">
+                                                                <span className="inline-block w-3.5 h-3.5 border-2 border-blue-700 border-t-transparent rounded-full animate-spin" />
+                                                                Carregando notas do aluno... aguarde antes de lançar.
+                                                            </div>
+                                                        )}
+                                                        {studentGradesError && (
+                                                            <div className="p-3 bg-red-50 border border-red-300 rounded-lg text-xs text-red-800 font-semibold">
+                                                                {studentGradesError}
+                                                            </div>
+                                                        )}
                                                         {currentGradeData?.coordinatorEdits?.[selectedStage] && (() => {
                                                             const ce = currentGradeData.coordinatorEdits![selectedStage];
                                                             const d = ce.at ? new Date(ce.at).toLocaleDateString('pt-BR') : '';
@@ -3084,11 +3197,11 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
                                                             <div className="grid grid-cols-3 gap-2 md:gap-4">
                                                                 <div className={isRecoveryMode ? "opacity-60" : ""}>
                                                                     <label className="block text-xs md:text-sm font-medium text-gray-700 mb-1">Nota {isRecoveryMode && <span className="text-[10px] text-gray-500 hidden md:inline">(Leitura)</span>}</label>
-                                                                    <input type="number" step="0.1" min="0" max="10" value={nota} onChange={handleInputChange(setNota)} disabled={isRecoveryMode} className={`w-full p-2 border border-gray-300 rounded text-center font-bold text-lg ${isRecoveryMode ? 'bg-gray-100 cursor-not-allowed' : 'bg-white'}`} placeholder="-" />
+                                                                    <input type="number" step="0.1" min="0" max="10" value={nota} onChange={handleInputChange(setNota)} disabled={isRecoveryMode || loadingStudentGrades || !!studentGradesError} className={`w-full p-2 border border-gray-300 rounded text-center font-bold text-lg ${isRecoveryMode || loadingStudentGrades ? 'bg-gray-100 cursor-not-allowed' : 'bg-white'}`} placeholder="-" />
                                                                 </div>
                                                                 <div className={!isRecoveryMode ? "opacity-60" : ""}>
                                                                     <label className="block text-xs md:text-sm font-medium text-gray-700 mb-1">Rec. {!isRecoveryMode && <span className="text-[10px] text-gray-500 hidden md:inline">(Leitura)</span>}</label>
-                                                                    <input type="number" step="0.1" min="0" max="10" value={recuperacao} onChange={handleInputChange(setRecuperacao)} disabled={!isRecoveryMode} className={`w-full p-2 border border-gray-300 rounded text-center text-gray-600 ${!isRecoveryMode ? 'bg-gray-100 cursor-not-allowed' : 'bg-white font-bold'}`} placeholder="-" />
+                                                                    <input type="number" step="0.1" min="0" max="10" value={recuperacao} onChange={handleInputChange(setRecuperacao)} disabled={!isRecoveryMode || loadingStudentGrades || !!studentGradesError} className={`w-full p-2 border border-gray-300 rounded text-center text-gray-600 ${!isRecoveryMode || loadingStudentGrades ? 'bg-gray-100 cursor-not-allowed' : 'bg-white font-bold'}`} placeholder="-" />
                                                                 </div>
                                                                 <div className={isRecoveryMode ? "opacity-60" : ""}>
                                                                     <label className="block text-xs md:text-sm font-medium text-gray-700 mb-1">Faltas (Auto)</label>
@@ -3110,7 +3223,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
                                                                     <div className="text-4xl text-gray-300">→</div>
                                                                     <div className="w-1/2">
                                                                         <label className="block text-sm font-bold text-red-800 mb-1">Nota da Prova Final</label>
-                                                                        <input type="number" step="0.1" min="0" max="10" value={notaRecFinal} onChange={handleInputChange(setNotaRecFinal)} className="w-full p-3 border-2 border-red-300 rounded-md focus:border-red-600 text-center font-bold text-xl text-red-900" placeholder="0.0" />
+                                                                        <input type="number" step="0.1" min="0" max="10" value={notaRecFinal} onChange={handleInputChange(setNotaRecFinal)} disabled={loadingStudentGrades || !!studentGradesError} className="w-full p-3 border-2 border-red-300 rounded-md focus:border-red-600 text-center font-bold text-xl text-red-900 disabled:bg-gray-100" placeholder="0.0" />
                                                                     </div>
                                                                 </div>
                                                                 <p className="text-xs text-red-600 italic">* A Média Final será: (Média Anual + Nota Prova Final) / 2. Necessário 5.0 para aprovação.</p>
@@ -3123,8 +3236,8 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
                                                         </div>
 
                                                         <div className="flex">
-                                                            <Button type="submit" disabled={isSaving} className={`w-full py-3 shadow-md flex justify-center items-center ${isSaving ? 'opacity-70 cursor-not-allowed' : ''}`}>
-                                                                {isSaving ? 'Salvando...' : 'Salvar Lançamento'}
+                                                            <Button type="submit" disabled={isSaving || loadingStudentGrades || !!studentGradesError} className={`w-full py-3 shadow-md flex justify-center items-center ${isSaving || loadingStudentGrades || !!studentGradesError ? 'opacity-70 cursor-not-allowed' : ''}`}>
+                                                                {isSaving ? 'Salvando...' : loadingStudentGrades ? 'Carregando notas...' : 'Salvar Lançamento'}
                                                             </Button>
                                                         </div>
                                                     </div>
@@ -3179,7 +3292,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
                                                                     const studentId = selectedStudent.id;
 
                                                                     // 1. Matérias que já possuem registros
-                                                                    const existingGrades = (grades.filter(g => g.studentId === studentId) || [])
+                                                                    const existingGrades = (effectiveStudentGrades.filter(g => g.studentId === studentId) || [])
                                                                         .filter(g => teacherAuthorizedSubjects.includes(g.subject))
                                                                         .map(grade => {
                                                                             const calculatedBimesters = {

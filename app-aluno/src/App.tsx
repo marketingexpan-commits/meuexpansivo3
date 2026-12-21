@@ -473,15 +473,10 @@ const AppContent: React.FC = () => {
         setInitialLoad(prev => ({ ...prev, attendance: true }));
       }));
 
-      // Grades and EarlyChildhoodReports - ideally filtered by unit if schema allowed, for now fetch all for the unit if possible via multiple id queries? 
-      // Simplified for production: teachers still load unit-wide data.
-      unsubs.push(db.collection('grades').onSnapshot(snap => {
-        setGrades(snap.docs.map(doc => doc.data() as GradeEntry));
-        setInitialLoad(prev => ({ ...prev, grades: true }));
-      }, (err) => {
-        console.error("Grades listen error:", err);
-        setInitialLoad(prev => ({ ...prev, grades: true }));
-      }));
+      // Grades for teachers are now loaded on-demand per selected student inside TeacherDashboard
+      // instead of downloading the entire school's grades collection on login.
+      setGrades([]);
+      setInitialLoad(prev => ({ ...prev, grades: true }));
 
       unsubs.push(db.collection('earlyChildhoodReports').onSnapshot(snap => {
         setEarlyChildhoodReports(snap.docs.map(doc => doc.data() as EarlyChildhoodReport));
@@ -995,11 +990,11 @@ const AppContent: React.FC = () => {
 
   const handleSaveGrade = async (grade: GradeEntry, skipNotification?: boolean) => {
     try {
-      // Add teacherId if it's a teacher saving the grade
-      const gradeToSave = {
+      // Add teacherId if it's a teacher saving the grade, and strip any undefined fields
+      const gradeToSave = JSON.parse(JSON.stringify({
         ...grade,
         ...(session.role === UserRole.TEACHER && { teacherId: session.user?.id })
-      };
+      }));
 
       await db.collection('grades').doc(grade.id).set(gradeToSave);
 
@@ -1014,6 +1009,7 @@ const AppContent: React.FC = () => {
       }
     }
     catch (error) {
+      console.error('Erro ao salvar nota no Firestore:', error);
       if (ALLOW_MOCK_LOGIN) {
         setGrades(prev => {
           const idx = prev.findIndex(g => g.id === grade.id);
@@ -1021,7 +1017,9 @@ const AppContent: React.FC = () => {
           return [...prev, grade];
         });
         alert("Nota salva localmente (Modo Offline).");
-      } else { alert("Erro ao salvar nota. Verifique sua conexão."); }
+      } else {
+        throw error;
+      }
     }
   };
 

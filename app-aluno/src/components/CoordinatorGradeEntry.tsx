@@ -173,6 +173,10 @@ export const CoordinatorGradeEntry: React.FC<Props> = ({
     };
 
     const handleSave = async () => {
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+            alert('Sem conexão com a internet! As notas NÃO foram salvas. Conecte-se e tente novamente.');
+            return;
+        }
         const { changes, invalid } = computeChanges();
         if (invalid) { alert('Existem notas inválidas. Use valores entre 0 e 10.'); return; }
         if (changes.length === 0) { alert('Nenhuma alteração para salvar.'); return; }
@@ -522,6 +526,10 @@ export const CoordinatorQuickGradeEditModal: React.FC<QuickEditProps> = ({
     }, [academicSettings]);
 
     const handleSaveAndApprove = async () => {
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+            alert('Sem conexão com a internet! A nota NÃO foi salva. Conecte-se e tente novamente.');
+            return;
+        }
         const changes: { bimester: number | null; field: 'nota' | 'recuperacao' | 'recuperacaoFinal'; oldValue: number | null; newValue: number | null; fieldKey: string }[] = [];
         const nextBimesters: any = {};
 
