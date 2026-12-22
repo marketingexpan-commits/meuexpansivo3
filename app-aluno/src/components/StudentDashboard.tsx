@@ -2790,6 +2790,8 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                                                                 const currentYear = new Date().getFullYear();
                                                                 const startOfYear = `${academicSettings?.bimesters?.[0]?.startDate || `${currentYear}-01-01`}`;
                                                                 const todayStr = new Date().toLocaleDateString('en-CA');
+                                                                const b4EndDate = academicSettings?.bimesters?.find((b: any) => b.number === 4)?.endDate || academicSettings?.bimesters?.[3]?.endDate;
+                                                                const effectiveYearEnd = (b4EndDate && todayStr > b4EndDate) ? b4EndDate : todayStr;
 
                                                                 const workloadSubjectId = academicSubject?.id || grade.subject;
 
@@ -2797,7 +2799,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                                                                     workloadSubjectId,
                                                                     student.gradeLevel,
                                                                     startOfYear,
-                                                                    todayStr,
+                                                                    effectiveYearEnd,
                                                                     student.unit,
                                                                     academicSubjects,
                                                                     classSchedules || [],

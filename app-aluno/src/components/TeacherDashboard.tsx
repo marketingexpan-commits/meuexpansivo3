@@ -3404,12 +3404,14 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
                                                                                         const currentYear = getCurrentSchoolYear();
                                                                                         const startOfYear = `${academicSettings?.bimesters?.[0]?.startDate || `${currentYear}-01-01`}`;
                                                                                         const todayStr = new Date().toLocaleDateString('en-CA');
+                                                                                        const b4EndDate = academicSettings?.bimesters?.find((b: any) => b.number === 4)?.endDate || academicSettings?.bimesters?.[3]?.endDate;
+                                                                                        const effectiveYearEnd = (b4EndDate && todayStr > b4EndDate) ? b4EndDate : todayStr;
 
                                                                                         const { taught: ministradaWorkload } = calculateTaughtClasses(
                                                                                             grade.subject,
                                                                                             selectedStudent.gradeLevel,
                                                                                             startOfYear,
-                                                                                            todayStr,
+                                                                                            effectiveYearEnd,
                                                                                             selectedStudent.unit,
                                                                                             academicSubjects,
                                                                                             classSchedules || [],

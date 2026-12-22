@@ -792,12 +792,15 @@ export const CoordinatorStudentReportModal: React.FC<CoordinatorStudentReportMod
                                                     const finalDuration = subjectObj?.classDuration || 60;
                                                     const annualWorkload = Math.round((weeklyClasses * finalDuration / 60) * 40);
 
-                                                    // Calculate Annual CH Min (Taught)
+                                                    // Calculate Annual CH Min (Taught) - capped at 4th bimester endDate
+                                                    const todayStrAnnual = new Date().toLocaleDateString('en-CA');
+                                                    const b4EndAnnual = effectiveSettings?.bimesters?.find((b: any) => b.number === 4)?.endDate || effectiveSettings?.bimesters?.[3]?.endDate;
+                                                    const effectiveYearEndAnnual = (b4EndAnnual && todayStrAnnual > b4EndAnnual) ? b4EndAnnual : todayStrAnnual;
                                                     const annualTaught = calculateTaughtClasses(
                                                         grade.subject, 
                                                         student.gradeLevel, 
                                                         effectiveSettings?.bimesters?.[0]?.startDate || `${currentYear}-01-01`, 
-                                                        new Date().toLocaleDateString('en-CA'), 
+                                                        effectiveYearEndAnnual, 
                                                         student.unit, 
                                                         academicSubjects, 
                                                         classSchedules, 
