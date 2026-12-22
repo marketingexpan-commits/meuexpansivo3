@@ -216,33 +216,105 @@ export const rankService = {
             onUpdate(groupedRanks);
         };
 
+        let gradeUnsubs: (() => void)[] = [];
+        let occUnsubs: (() => void)[] = [];
+        let lastSubscribedIdsKey = '';
+
+        const clearStudentScopedListeners = () => {
+            gradeUnsubs.forEach(u => u());
+            occUnsubs.forEach(u => u());
+            gradeUnsubs = [];
+            occUnsubs = [];
+        };
+
+        const syncStudentScopedListeners = (eligibleIds: string[]) => {
+            const sortedIds = [...eligibleIds].sort();
+            const idsKey = sortedIds.join(',');
+            if (idsKey === lastSubscribedIdsKey) return;
+            lastSubscribedIdsKey = idsKey;
+
+            clearStudentScopedListeners();
+
+            if (sortedIds.length === 0) {
+                gradesMap = {};
+                occurrencesMap = {};
+                gradesLoaded = true;
+                occurrencesLoaded = true;
+                recompute();
+                return;
+            }
+
+            const chunks: string[][] = [];
+            for (let i = 0; i < sortedIds.length; i += 30) {
+                chunks.push(sortedIds.slice(i, i + 30));
+            }
+
+            const gradesByChunk: Record<number, Record<string, any[]>> = {};
+            const occByChunk: Record<number, Record<string, any[]>> = {};
+            const loadedGradeChunks = new Set<number>();
+            const loadedOccChunks = new Set<number>();
+            gradesLoaded = false;
+            occurrencesLoaded = false;
+
+            const rebuildMap = (byChunk: Record<number, Record<string, any[]>>) => {
+                const merged: Record<string, any[]> = {};
+                Object.values(byChunk).forEach(chunkMap => {
+                    Object.keys(chunkMap).forEach(sid => {
+                        merged[sid] = chunkMap[sid];
+                    });
+                });
+                return merged;
+            };
+
+            chunks.forEach((chunk, idx) => {
+                gradeUnsubs.push(
+                    onSnapshot(query(collection(db, "grades"), where("studentId", "in", chunk)), (snap) => {
+                        const chunkMap: Record<string, any[]> = {};
+                        snap.docs.forEach(d => {
+                            const data = d.data();
+                            if (!chunkMap[data.studentId]) chunkMap[data.studentId] = [];
+                            chunkMap[data.studentId].push(data);
+                        });
+                        gradesByChunk[idx] = chunkMap;
+                        gradesMap = rebuildMap(gradesByChunk);
+                        loadedGradeChunks.add(idx);
+                        if (loadedGradeChunks.size === chunks.length) {
+                            gradesLoaded = true;
+                            recompute();
+                        }
+                    })
+                );
+
+                occUnsubs.push(
+                    onSnapshot(query(collection(db, "occurrences"), where("studentId", "in", chunk)), (snap) => {
+                        const chunkMap: Record<string, any[]> = {};
+                        snap.docs.forEach(d => {
+                            const data = d.data();
+                            if (!chunkMap[data.studentId]) chunkMap[data.studentId] = [];
+                            chunkMap[data.studentId].push(data);
+                        });
+                        occByChunk[idx] = chunkMap;
+                        occurrencesMap = rebuildMap(occByChunk);
+                        loadedOccChunks.add(idx);
+                        if (loadedOccChunks.size === chunks.length) {
+                            occurrencesLoaded = true;
+                            recompute();
+                        }
+                    })
+                );
+            });
+        };
+
         const unsubStudents = onSnapshot(studentsQuery, (snap) => {
             studentsMap = snap.docs.map(d => ({ id: d.id, ...d.data() }));
             studentsLoaded = true;
-            recompute();
-        });
-
-        const unsubGrades = onSnapshot(query(collection(db, "grades")), (snap) => {
-            const temp: Record<string, any[]> = {};
-            snap.docs.forEach(d => {
-                const data = d.data();
-                if (!temp[data.studentId]) temp[data.studentId] = [];
-                temp[data.studentId].push(data);
-            });
-            gradesMap = temp;
-            gradesLoaded = true;
-            recompute();
-        });
-
-        const unsubOccurrences = onSnapshot(query(collection(db, "occurrences")), (snap) => {
-            const temp: Record<string, any[]> = {};
-            snap.docs.forEach(d => {
-                const data = d.data();
-                if (!temp[data.studentId]) temp[data.studentId] = [];
-                temp[data.studentId].push(data);
-            });
-            occurrencesMap = temp;
-            occurrencesLoaded = true;
+            const eligibleIds = studentsMap
+                .filter(s => {
+                    const level = s.gradeLevel || '';
+                    return /6º|7º|8º|9º/.test(level) || /Médio/.test(level);
+                })
+                .map(s => s.id);
+            syncStudentScopedListeners(eligibleIds);
             recompute();
         });
 
@@ -297,8 +369,7 @@ export const rankService = {
 
         return () => {
             unsubStudents();
-            unsubGrades();
-            unsubOccurrences();
+            clearStudentScopedListeners();
             unsubAttendance();
             unsubSubjects();
             unsubSettings();
